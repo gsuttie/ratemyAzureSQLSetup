@@ -43,6 +43,8 @@ public sealed record EnvironmentBackupEstimate(
     BackupCostRange? PlannedLtrMonthlyUsd,
     List<BlobTierEstimate> BlobExportOptions)
 {
+    public BackupCostRange? MonthlyDelta => BackupOptionsResearchService.Difference(CurrentLtrMonthlyUsd, PlannedLtrMonthlyUsd);
+
     public BlobTierEstimate? CheapestBlobTier => BlobExportOptions
         .Where(option => option.MonthlyUsd is not null)
         .MinBy(option => option.MonthlyUsd!.MinMonthlyUsd);
@@ -190,6 +192,20 @@ public sealed class BackupOptionsResearchService(HttpClient http, IMemoryCache c
         return new BackupCostRange(monthly, monthly);
     }
 
+    public static BackupCostRange? Difference(BackupCostRange? current, BackupCostRange? recommended) =>
+        current is null || recommended is null
+            ? null
+            : new BackupCostRange(recommended.MinMonthlyUsd - current.MinMonthlyUsd, recommended.MaxMonthlyUsd - current.MaxMonthlyUsd);
+
+    public static BackupCostRange? SumRanges(IEnumerable<BackupCostRange?> values)
+    {
+        var ranges = values.ToList();
+        if (ranges.Count == 0 || ranges.Any(range => range is null)) return null;
+        return new BackupCostRange(
+            decimal.Round(ranges.Sum(range => range!.MinMonthlyUsd), 2),
+            decimal.Round(ranges.Sum(range => range!.MaxMonthlyUsd), 2));
+    }
+
     public static bool IsBlobTierSupported(string tier, string redundancy) =>
         !tier.Equals("Archive", StringComparison.OrdinalIgnoreCase)
         || redundancy.Equals("LRS", StringComparison.OrdinalIgnoreCase)
@@ -234,15 +250,6 @@ public sealed class BackupOptionsResearchService(HttpClient http, IMemoryCache c
             .OrderBy(summary => EnvironmentOrder(summary.Environment))
             .ThenBy(summary => summary.Environment, StringComparer.OrdinalIgnoreCase)
             .ToList();
-
-    private static BackupCostRange? SumRanges(IEnumerable<BackupCostRange?> values)
-    {
-        var ranges = values.ToList();
-        if (ranges.Count == 0 || ranges.Any(range => range is null)) return null;
-        return new BackupCostRange(
-            decimal.Round(ranges.Sum(range => range!.MinMonthlyUsd), 2),
-            decimal.Round(ranges.Sum(range => range!.MaxMonthlyUsd), 2));
-    }
 
     private static string? TryClassifyEnvironmentTag(Dictionary<string, string> tags)
     {

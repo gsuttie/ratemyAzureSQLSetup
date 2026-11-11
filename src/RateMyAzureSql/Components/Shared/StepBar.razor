@@ -34,6 +34,7 @@
         ("scope", "Scope", "Choose the subscriptions to scan"),
         ("grades", "Grades", "A-F grade per database, findings and fixes"),
         ("backups", "Backups", "Plan and script backup improvements"),
+        ("costs", "Costs", "Compare current and recommended monthly costs"),
     ];
 
     private static int Index(string key) => Array.FindIndex(Steps, s => s.Key == key);
@@ -42,10 +43,11 @@
     {
         "scope" => true,
         "grades" => HasScan,
-        _ => HasScan && HasBackupTargets,
+        "backups" or "costs" => HasScan && HasBackupTargets,
+        _ => HasScan,
     };
 
-    private string LockedHint(string key) => key == "backups" && HasScan
+    private string LockedHint(string key) => key is "backups" or "costs" && HasScan
         ? "No rated database to plan backups for"
         : "Run a scan first";
 }

@@ -38,6 +38,7 @@ public sealed class SqlFlowService
         {
             flow.Scan = null;
             flow.ScanError = null;
+            flow.BackupResearch = null;
             flow.LtrBackups.Clear();
             flow.SelectedSubscriptionIds.Clear();
             flow.SelectedTenantId = DemoDataService.TenantId;
@@ -51,6 +52,7 @@ public sealed class SqlFlowService
         {
             flow.Scan = null;
             flow.ScanError = null;
+            flow.BackupResearch = null;
             flow.LtrBackups.Clear();
             flow.SelectedSubscriptionIds.Clear();
             flow.SelectedTenantId = null;
@@ -90,6 +92,7 @@ public sealed class SqlFlowService
 
         fs.Scan = result;
         fs.ScanError = null;
+        fs.BackupResearch = null;
         fs.LtrBackups.Clear();
         return result;
     }
@@ -132,7 +135,8 @@ public sealed class SqlFlowService
             ReportAuthor = Environment.UserName,
             ScanDate = fs.Scan?.CompletedAt ?? DateTime.Now,
             SubscriptionLines = subs.Select(s => $"{s.DisplayName} ({s.SubscriptionId})").ToList(),
-            Scan = fs.Scan
+            Scan = fs.Scan,
+            BackupResearch = fs.BackupResearch
         };
     }
 }

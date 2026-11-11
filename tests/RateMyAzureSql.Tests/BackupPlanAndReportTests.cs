@@ -334,10 +334,11 @@ public class BackupPlanAndReportTests
 
     // ── Reports ──────────────────────────────────────────────────────────────
 
-    private static SqlReportContext Ctx(SqlScanResult? scan, SqlFlowKind flow = SqlFlowKind.SqlDatabase) => new()
+    private static SqlReportContext Ctx(SqlScanResult? scan, SqlFlowKind flow = SqlFlowKind.SqlDatabase, BackupOptionsResearchResult? backupResearch = null) => new()
     {
         Flow = flow, CustomerName = "Contoso Ltd (demo)", TenantName = "Contoso Ltd (demo)", ReportAuthor = "tester",
-        ScanDate = new DateTime(2026, 10, 26, 10, 0, 0), SubscriptionLines = ["Contoso Production (111)", "Contoso Shared Services (222)"], Scan = scan
+        ScanDate = new DateTime(2026, 10, 26, 10, 0, 0), SubscriptionLines = ["Contoso Production (111)", "Contoso Shared Services (222)"], Scan = scan,
+        BackupResearch = backupResearch
     };
 
     [Fact]
@@ -371,6 +372,51 @@ public class BackupPlanAndReportTests
         Assert.Contains(bullets, b => b.Contains("Fix: "));
         Assert.Contains(bullets, b => b.Contains("Firewall rules (3)"));
         Assert.Contains(bullets, b => b.StartsWith("+15 pts") && b.Contains("long-term retention"));
+    }
+
+    [Fact]
+    public void CostComparisonReport_HasEnvironmentTotalsAndStandaloneWordExport()
+    {
+        var estimate = new DatabaseBackupEstimate("Dev", "devdb", "northeurope", "50 GB assumed", "none", "weekly × 12 weeks",
+            new BackupCostRange(0, 0), new BackupCostRange(1, 2),
+            [
+                new("Hot", 0.02m, new BackupCostRange(1, 1)),
+                new("Cool", 0.01m, new BackupCostRange(.5m, .5m)),
+                new("Cold", .005m, new BackupCostRange(.25m, .25m)),
+                new("Archive", .002m, new BackupCostRange(.1m, .1m))
+            ], 50m);
+        var research = new BackupOptionsResearchResult(DateTimeOffset.UtcNow, 1, "LRS", true,
+            BackupOptionsResearchService.AggregateByEnvironment([estimate]), [estimate], [], []);
+        var context = Ctx(MiDemo(), SqlFlowKind.ManagedInstance, research);
+
+        var doc = SqlReportService.BuildCostComparison(context);
+        var html = SqlReportService.CostComparisonHtml(context);
+        var docx = SqlReportService.CostComparisonDocx(context);
+
+        Assert.Contains(doc.Blocks.OfType<HeadingBlock>(), heading => heading.Text == "1. Environment cost comparison");
+        Assert.Contains(doc.Blocks.OfType<TableBlock>().SelectMany(table => table.Rows), row => row[0] == "Dev" && row[1] == "1");
+        Assert.Contains("Change / month", html);
+        Assert.Contains("Assumptions and limitations", html);
+        Assert.True(docx.Length > 2000);
+        Assert.Equal("ContosoLtddemo-ManagedInstance-CostComparison-20261026.docx", SqlReportService.CostComparisonFileName(context));
+    }
+
+    [Fact]
+    public void Reports_RenderToMarkdownWithTablesAndMatchingFileNames()
+    {
+        var context = Ctx(Demo());
+        var summary = SqlReportService.SummaryMarkdown(context);
+        var findings = SqlReportService.FindingsMarkdown(context);
+        var costs = SqlReportService.CostComparisonMarkdown(Ctx(MiDemo(), SqlFlowKind.ManagedInstance));
+
+        Assert.Contains("# Azure SQL Database — Security & Backup Summary", summary);
+        Assert.Contains("| Metric | Value |", summary);
+        Assert.Contains("| --- | --- |", summary);
+        Assert.Contains("- ", findings);
+        Assert.Contains("# Azure Managed Instance — Backup Cost Comparison", costs);
+        Assert.Equal("ContosoLtddemo-SqlDatabase-Summary-20261026.md", SqlReportService.MarkdownFileName(context, false));
+        Assert.Equal("ContosoLtddemo-ManagedInstance-CostComparison-20261026.md",
+            SqlReportService.CostComparisonMarkdownFileName(Ctx(null, SqlFlowKind.ManagedInstance)));
     }
 
     [Fact]

@@ -74,7 +74,7 @@ public class ComponentTests : BunitContext
     public void StepBar_LocksLaterStepsUntilThereIsAScan()
     {
         var locked = Render<StepBar>(p => p.Add(x => x.Route, "sql-database").Add(x => x.Current, "scope").Add(x => x.HasScan, false));
-        Assert.Equal(2, locked.FindAll("li.step.locked").Count);
+        Assert.Equal(3, locked.FindAll("li.step.locked").Count);
         Assert.Empty(locked.FindAll("li.step a"));
 
         var open = Render<StepBar>(p => p.Add(x => x.Route, "sql-database").Add(x => x.Current, "grades").Add(x => x.HasScan, true).Add(x => x.HasBackupTargets, true));
@@ -148,6 +148,9 @@ public class ComponentTests : BunitContext
         Assert.Contains("Improve the backups", cut.Markup);
         Assert.Equal(4, cut.FindAll("button.preset").Count);
         Assert.Contains("active", cut.FindAll("button.preset")[1].ClassName); // Recommended
+        Assert.NotEmpty(cut.FindAll(".change-set"));
+        Assert.Equal(6, cut.FindAll(".change-database.selected").Count);
+        cut.FindAll(".sub-list-tools button").Single(button => button.TextContent.Contains("By server")).Click();
         Assert.Equal(7, cut.FindAll("table.db-table tbody tr:not(.group-row):not(.detail-row)").Count);
         // Every database except the perfect one needs changes under the recommended plan and is pre-selected.
         Assert.Equal(6, cut.FindAll("table.db-table tbody tr.selected").Count);
@@ -173,10 +176,30 @@ public class ComponentTests : BunitContext
     }
 
     [Fact]
+    public async Task BackupsStep_GroupsDatabasesWithTheSamePlanChanges()
+    {
+        await ScanAsync(SqlFlowKind.SqlDatabase);
+        var cut = Render<BackupsStep>(p => p.Add(x => x.Flow, SqlFlowKind.SqlDatabase));
+
+        Assert.NotEmpty(cut.FindAll(".change-set"));
+        Assert.Equal(6, cut.FindAll(".change-database").Count);
+        Assert.DoesNotContain("table.db-table", cut.Markup);
+
+        cut.FindAll(".sub-list-tools button").Single(button => button.TextContent.Contains("Clear")).Click();
+        var firstGroup = cut.Find(".change-set");
+        var databaseCount = firstGroup.QuerySelectorAll(".change-database").Length;
+        firstGroup.QuerySelector("button")!.Click();
+
+        Assert.Equal(databaseCount, cut.FindAll(".change-database.selected").Count);
+        Assert.Contains($"{databaseCount} selected", cut.Find(".sticky-actions").TextContent);
+    }
+
+    [Fact]
     public async Task BackupsStep_ListsLongTermBackupsOnDemand()
     {
         await ScanAsync(SqlFlowKind.SqlDatabase);
         var cut = Render<BackupsStep>(p => p.Add(x => x.Flow, SqlFlowKind.SqlDatabase));
+        cut.FindAll(".sub-list-tools button").Single(button => button.TextContent.Contains("By server")).Click();
 
         // Expand contoso-orders (it has an LTR policy) and list its backups.
         var row = cut.FindAll("table.db-table tbody tr").First(r => r.TextContent.Contains("contoso-orders"));
@@ -185,6 +208,20 @@ public class ComponentTests : BunitContext
         await listBtn.ClickAsync(new());
         cut.WaitForState(() => cut.FindAll("ul.ltr-list li").Count > 0, TimeSpan.FromSeconds(5));
         Assert.NotEmpty(Flows.State.For(SqlFlowKind.SqlDatabase).LtrBackups);
+    }
+
+    [Fact]
+    public async Task BackupPlan_PersistsWhenMovingToCostsStep()
+    {
+        await ScanAsync(SqlFlowKind.SqlDatabase);
+        var backups = Render<BackupsStep>(p => p.Add(x => x.Flow, SqlFlowKind.SqlDatabase));
+        backups.FindAll("button.preset")[0].Click();
+        Assert.Equal(14, Flows.State.For(SqlFlowKind.SqlDatabase).BackupPlan.PitrDays);
+
+        var costs = Render<SqlFlow>(p => p.Add(x => x.Flow, SqlFlowKind.SqlDatabase).Add(x => x.Step, "costs"));
+
+        Assert.Contains("Cost comparison", costs.Markup);
+        Assert.Equal(14, Flows.State.For(SqlFlowKind.SqlDatabase).BackupPlan.PitrDays);
     }
 
     [Fact]
@@ -200,6 +237,9 @@ public class ComponentTests : BunitContext
 
         var backups = Render<SqlFlow>(p => p.Add(x => x.Flow, SqlFlowKind.SqlDatabase).Add(x => x.Step, "backups"));
         Assert.Contains("Improve the backups", backups.Markup);
+
+        var costs = Render<SqlFlow>(p => p.Add(x => x.Flow, SqlFlowKind.SqlDatabase).Add(x => x.Step, "costs"));
+        Assert.Contains("Cost comparison", costs.Markup);
     }
 
     [Fact]

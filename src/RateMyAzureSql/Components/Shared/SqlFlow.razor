@@ -18,6 +18,9 @@
     case "backups":
         <BackupsStep Flow="Flow" />
         break;
+    case "costs":
+        <CostComparisonStep Flow="Flow" />
+        break;
     default:
         <ScopeStep Flow="Flow" OnScanCompleted="StateHasChanged" />
         break;
@@ -35,9 +38,9 @@
         {
             var requested = (Step ?? "scope").ToLowerInvariant();
             // Steps that need a scan fall back to scope when there is none (e.g. after a refresh).
-            if (requested is "grades" or "backups" && !State.HasScan) return "scope";
-            if (requested == "backups" && !HasBackupTargets) return "grades";
-            return requested is "grades" or "backups" ? requested : "scope";
+            if ((requested is "grades" or "backups" or "costs") && !State.HasScan) return "scope";
+            if ((requested is "backups" or "costs") && !HasBackupTargets) return "grades";
+            return requested is "grades" or "backups" or "costs" ? requested : "scope";
         }
     }
 

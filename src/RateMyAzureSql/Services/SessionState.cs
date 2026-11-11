@@ -8,6 +8,13 @@ public sealed class FlowState
     public SqlFlowKind Flow { get; }
     public FlowState(SqlFlowKind flow) => Flow = flow;
 
+    public BackupPlan BackupPlan { get; set; } = BackupPlanService.Presets[1].Plan;
+    public string BackupPresetKey { get; set; } = "recommended";
+    public int ArchiveCopies { get; set; } = 1;
+    public string BlobRedundancy { get; set; } = "LRS";
+    public Dictionary<string, decimal> EnvironmentSizeEstimatesGb { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public BackupOptionsResearchResult? BackupResearch { get; set; }
+
     public HashSet<string> SelectedSubscriptionIds { get; } = new(StringComparer.OrdinalIgnoreCase);
     public string? SelectedTenantId { get; set; }
 

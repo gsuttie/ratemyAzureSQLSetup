@@ -1,5 +1,6 @@
 using RateMyAzureSql.Models;
 using RateMyAzureSql.Services.Reports;
+using System.Globalization;
 
 namespace RateMyAzureSql.Services;
 
@@ -13,6 +14,7 @@ public sealed class SqlReportContext
     public DateTime ScanDate { get; init; } = DateTime.Now;
     public List<string> SubscriptionLines { get; init; } = new();
     public SqlScanResult? Scan { get; init; }
+    public BackupOptionsResearchResult? BackupResearch { get; init; }
 }
 
 /// <summary>Builds the summary and detailed-findings reports (as a ReportDoc) for one flow.</summary>
@@ -20,15 +22,32 @@ public static class SqlReportService
 {
     public static byte[] SummaryDocx(SqlReportContext ctx) => DocxReportRenderer.Render(BuildSummary(ctx));
     public static byte[] FindingsDocx(SqlReportContext ctx) => DocxReportRenderer.Render(BuildFindings(ctx));
+    public static byte[] CostComparisonDocx(SqlReportContext ctx) => DocxReportRenderer.Render(BuildCostComparison(ctx));
     public static string SummaryHtml(SqlReportContext ctx) => HtmlReportRenderer.Render(BuildSummary(ctx));
     public static string FindingsHtml(SqlReportContext ctx) => HtmlReportRenderer.Render(BuildFindings(ctx));
+    public static string CostComparisonHtml(SqlReportContext ctx) => HtmlReportRenderer.Render(BuildCostComparison(ctx));
+    public static string SummaryMarkdown(SqlReportContext ctx) => MarkdownReportRenderer.Render(BuildSummary(ctx));
+    public static string FindingsMarkdown(SqlReportContext ctx) => MarkdownReportRenderer.Render(BuildFindings(ctx));
+    public static string CostComparisonMarkdown(SqlReportContext ctx) => MarkdownReportRenderer.Render(BuildCostComparison(ctx));
 
     public static string FileName(SqlReportContext ctx, bool findings)
+        => ReportFileName(ctx, findings ? "Findings" : "Summary", "docx");
+
+    public static string MarkdownFileName(SqlReportContext ctx, bool findings)
+        => ReportFileName(ctx, findings ? "Findings" : "Summary", "md");
+
+    public static string CostComparisonFileName(SqlReportContext ctx)
+        => ReportFileName(ctx, "CostComparison", "docx");
+
+    public static string CostComparisonMarkdownFileName(SqlReportContext ctx)
+        => ReportFileName(ctx, "CostComparison", "md");
+
+    private static string ReportFileName(SqlReportContext ctx, string reportType, string extension)
     {
         var scope = ctx.Flow == SqlFlowKind.SqlDatabase ? "SqlDatabase" : "ManagedInstance";
         var customer = string.Concat((ctx.CustomerName ?? "").Where(c => char.IsLetterOrDigit(c) || c is '-' or '_'));
         if (string.IsNullOrEmpty(customer)) customer = "AzureSQL";
-        return $"{customer}-{scope}-{(findings ? "Findings" : "Summary")}-{ctx.ScanDate:yyyyMMdd}.docx";
+        return $"{customer}-{scope}-{reportType}-{ctx.ScanDate:yyyyMMdd}.{extension}";
     }
 
     // ── Summary report ───────────────────────────────────────────────────────
@@ -244,6 +263,46 @@ public static class SqlReportService
         return doc;
     }
 
+    public static ReportDoc BuildCostComparison(SqlReportContext ctx)
+    {
+        var product = ctx.Flow.Label();
+        var doc = new ReportDoc { Title = $"Azure {product} — Backup Cost Comparison" };
+        doc.H1("1. Environment cost comparison");
+        DocInfo(doc, ctx);
+
+        if (ctx.BackupResearch is not { } research)
+        {
+            doc.P("No cost research was available when this report was generated. Run Research options on the Costs step, then reopen this report.");
+            return doc;
+        }
+
+        doc.P($"Microsoft retail pay-as-you-go prices in USD, retrieved {research.PricesRetrievedAt:yyyy-MM-dd HH:mm} UTC. Storage redundancy: {research.BlobRedundancy}. Archive copies: {research.ArchiveCopies}.");
+        doc.Table(
+            ["Environment", "Databases", "Current LTR / month", "Recommended LTR / month", "Change / month"],
+            research.EnvironmentTotals.Select(environment => new[]
+            {
+                environment.Environment,
+                environment.DatabaseCount.ToString(CultureInfo.InvariantCulture),
+                CostLabel(environment.CurrentLtrMonthlyUsd),
+                CostLabel(environment.PlannedLtrMonthlyUsd),
+                CostDeltaLabel(environment.MonthlyDelta)
+            }).ToList(),
+            research.EnvironmentTotals.Count == 0 ? "No rated databases in scope." : "No environment totals available.");
+
+        doc.H1("2. Assumptions and limitations");
+        doc.Bullets(
+        [
+            "Environment classification prefers Environment/Env resource tags, then resource-group/server names, subscription names, and database names. Unmatched resources are grouped as Unclassified.",
+            "Known maximum database sizes are used as conservative capacity proxies. User-provided average sizes apply only to databases whose size is unknown; assumed-size counts appear in the app environment summary.",
+            "LTR ranges assume full backups compress to 25–33% of configured maximum size and that weekly/monthly/yearly backups can overlap. PITR costs need actual backup-consumption metrics and aren't estimated from maximum size.",
+            "The comparison is LTR storage-only; PITR overage isn't estimated. Blob export tier alternatives are available in the Costs step.",
+            "Cool/Cold minimum retention and Archive's 180-day minimum, retrieval costs, and rehydration delay can outweigh its lower storage rate. BACPAC is for portability, not point-in-time recovery."
+        ]);
+        if (research.PricingWarnings.Count > 0) doc.Bullets(research.PricingWarnings);
+        doc.Note("All cost comparisons are advisory estimates, not quotes. Validate region, redundancy, retention, actual usage, and recovery objectives before making changes.");
+        return doc;
+    }
+
     // ── Shared sections ──────────────────────────────────────────────────────
 
     private static void DocInfo(ReportDoc doc, SqlReportContext ctx) =>
@@ -256,6 +315,25 @@ public static class SqlReportService
             ["Subscriptions in scope", ctx.SubscriptionLines.Count > 0 ? string.Join("\n", ctx.SubscriptionLines) : "None"],
             ["Generated by", $"RateMyAzureSQL — {ctx.Flow.Label()} security & backup assessment (read-only)"],
         ], "", firstColHeader: true);
+
+    private static string CostLabel(BackupCostRange? range) => range is null
+        ? "unavailable"
+        : range.MinMonthlyUsd == range.MaxMonthlyUsd
+            ? $"${range.MinMonthlyUsd:N2}"
+            : $"${range.MinMonthlyUsd:N2}–${range.MaxMonthlyUsd:N2}";
+
+    private static string CostDeltaLabel(BackupCostRange? delta) => delta is null
+        ? "unavailable"
+        : delta.MinMonthlyUsd == delta.MaxMonthlyUsd
+            ? SignedCost(delta.MinMonthlyUsd)
+            : $"{SignedCost(delta.MinMonthlyUsd)} to {SignedCost(delta.MaxMonthlyUsd)}";
+
+    private static string SignedCost(decimal amount) => amount switch
+    {
+        < 0 => $"-${Math.Abs(amount):N2}",
+        > 0 => $"+${amount:N2}",
+        _ => "$0.00"
+    };
 
     private static void RatingSection(ReportDoc doc, SqlReportContext ctx)
     {

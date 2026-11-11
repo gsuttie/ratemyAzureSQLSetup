@@ -1,0 +1,237 @@
+@inject SqlFlowService Flows
+@inject BackupOptionsResearchService BackupResearch
+
+<div class="cost-report-actions">
+    <div>
+        <h2>Cost comparison</h2>
+        <p class="muted small">Current backup setup versus the selected plan, summarized by environment.</p>
+    </div>
+    <div class="cost-page-actions">
+        <a class="btn btn-ghost" href="/@Flow.Route()/backups"><Icon Name="backup" Size="15" /> Backup settings</a>
+        <button class="btn btn-ghost" @onclick="OpenCostReport"><Icon Name="doc" Size="15" /> Cost report</button>
+        <button class="btn btn-primary" @onclick="ResearchOptionsAsync" disabled="@_researchLoading">
+            <Icon Name="@( _researchLoading ? "clock" : "search")" Size="15" />
+            @(_researchLoading ? "Calculating…" : Research is null ? "Calculate comparison" : "Refresh comparison")
+        </button>
+    </div>
+</div>
+
+@if (_researchError is not null)
+{
+    <p class="bad small mt">@_researchError</p>
+}
+else if (Research is { } research)
+{
+    <div class="cost-overview" aria-label="Current and recommended monthly LTR cost comparison">
+        <div class="cost-overview-item">
+            <span>Current LTR storage</span>
+            <strong>@FormatCost(CurrentTotal)</strong>
+            <small>Existing policies and backup redundancy</small>
+        </div>
+        <div class="cost-overview-item recommended">
+            <span>Recommended LTR storage</span>
+            <strong>@FormatCost(RecommendedTotal)</strong>
+            <small>@BackupPlanService.LtrLabel(State.BackupPlan.Weekly, State.BackupPlan.Monthly, State.BackupPlan.Yearly) · @BackupPlanService.RedundancyLabel(State.BackupPlan.Redundancy)</small>
+        </div>
+        <div class="cost-overview-item">
+            <span>Estimated change / month</span>
+            <strong class="@(IsSavings(TotalDelta) ? "ok" : "")">@FormatDelta(TotalDelta)</strong>
+            <small>Recommended minus current; negative means savings</small>
+        </div>
+    </div>
+
+    <h3 class="cost-section-title">By environment</h3>
+    <div class="table-wrap">
+        <table class="table environment-cost-table comparison-table">
+            <thead><tr><th>Environment</th><th>Databases</th><th>Avg size for unknown DBs (GB)</th><th>Current / month</th><th>Recommended / month</th><th>Change / month</th></tr></thead>
+            <tbody>
+                @foreach (var environment in research.EnvironmentTotals)
+                {
+                    <tr>
+                        <td><b>@environment.Environment</b></td>
+                        <td>@environment.DatabaseCount</td>
+                        <td>
+                            @if (environment.MissingCapacityDatabaseCount > 0 || environment.AssumedCapacityDatabaseCount > 0)
+                            {
+                                <input class="input research-size-input" type="number" min="0.1" max="1000000" step="1"
+                                       value="@environment.AssumedDatabaseSizeGb" placeholder="GB per DB"
+                                       aria-label="Average database size assumption for @environment.Environment"
+                                       @onchange="e => SetEnvironmentSizeAsync(environment.Environment, e)" />
+                                <span class="muted small block">
+                                    @(environment.AssumedCapacityDatabaseCount > 0
+                                        ? $"Applied to {environment.AssumedCapacityDatabaseCount} database(s)"
+                                        : $"{environment.MissingCapacityDatabaseCount} database(s) need a size")
+                                </span>
+                            }
+                            else { <span class="muted small">Known</span> }
+                        </td>
+                        <td>@FormatCost(environment.CurrentLtrMonthlyUsd)</td>
+                        <td>@FormatCost(environment.PlannedLtrMonthlyUsd)</td>
+                        <td class="@(IsSavings(environment.MonthlyDelta) ? "ok" : "")">@FormatDelta(environment.MonthlyDelta)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <details class="cost-details">
+        <summary>Storage-account export alternatives · @research.BlobRedundancy</summary>
+        <p class="muted small">BACPAC exports are portable for migration or analysis, not point-in-time recovery. Managed Instance also supports customer-managed copy-only full backups.</p>
+        <div class="table-wrap mt">
+            <table class="table environment-cost-table comparison-table">
+                <thead><tr><th>Environment</th><th>Hot / month</th><th>Cool / month</th><th>Cold / month</th><th>Archive / month</th><th>Lowest storage cost</th></tr></thead>
+                <tbody>
+                    @foreach (var environment in research.EnvironmentTotals)
+                    {
+                        <tr>
+                            <td><b>@environment.Environment</b></td>
+                            @foreach (var option in environment.BlobExportOptions) { <td>@FormatCost(option.MonthlyUsd)</td> }
+                            <td>@(environment.CheapestBlobTier is { } cheapest ? $"{cheapest.Tier} · {FormatCost(cheapest.MonthlyUsd)}" : "unavailable")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </details>
+
+    <details class="cost-details">
+        <summary>Database breakdown</summary>
+        <div class="table-wrap mt">
+            <table class="table research-table">
+                <thead><tr><th>Environment</th><th>Database</th><th>Capacity</th><th>Current / month</th><th>Recommended / month</th><th>Change / month</th></tr></thead>
+                <tbody>
+                    @foreach (var estimate in research.Databases)
+                    {
+                        var delta = BackupOptionsResearchService.Difference(estimate.CurrentLtrMonthlyUsd, estimate.PlannedLtrMonthlyUsd);
+                        <tr>
+                            <td>@estimate.Environment</td>
+                            <td><b>@estimate.DatabaseName</b><span class="muted small block">@estimate.Region</span></td>
+                            <td>@estimate.Capacity</td>
+                            <td>@FormatCost(estimate.CurrentLtrMonthlyUsd)</td>
+                            <td>@FormatCost(estimate.PlannedLtrMonthlyUsd)</td>
+                            <td class="@(IsSavings(delta) ? "ok" : "")">@FormatDelta(delta)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </details>
+
+    <details class="cost-details">
+        <summary>Assumptions and sources</summary>
+        <p class="muted small">Environment/Env tags take precedence, followed by resource-group/server names, subscription names, and database names. Unknown labels stay in Unclassified. Size assumptions for databases without discovered capacity are entered in the environment summary table.</p>
+        <ul class="research-suggestions mt">
+            <li>LTR assumes full backups compress to 25–33% of configured maximum size and that retention categories may overlap.</li>
+            <li>PITR overage requires actual backup-consumption metrics; it is not inferred from maximum size.</li>
+            <li>Blob retail estimates exclude operations, retrieval, egress, restore compute, discounts, and contract pricing.</li>
+            <li>Cool/Cold minimum retention and Archive's 180-day minimum, retrieval costs, and rehydration delay can outweigh its lower storage rate.</li>
+        </ul>
+        <p class="muted small mt">Prices in USD, retrieved @research.PricesRetrievedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm") local time. <a href="https://learn.microsoft.com/azure/azure-sql/database/automated-backups-overview?view=azuresql" target="_blank" rel="noopener noreferrer">SQL backup billing assumptions</a> · <a href="https://learn.microsoft.com/azure/storage/blobs/access-tiers-overview" target="_blank" rel="noopener noreferrer">Blob access tier terms</a> · <a href="https://prices.azure.com/api/retail/prices" target="_blank" rel="noopener noreferrer">Retail Prices API</a></p>
+    </details>
+
+    @if (research.Suggestions.Count > 0)
+    {
+        <details class="cost-details">
+            <summary>Recommendations</summary>
+            <ul class="research-suggestions mt">
+                @foreach (var suggestion in research.Suggestions) { <li>@suggestion</li> }
+            </ul>
+        </details>
+    }
+
+    @if (research.PricingWarnings.Count > 0)
+    {
+        <ul class="research-warnings">
+            @foreach (var warning in research.PricingWarnings) { <li>@warning</li> }
+        </ul>
+    }
+}
+else
+{
+    <p class="muted">Choose <b>Calculate comparison</b> to compare the current LTR setup with the selected plan.</p>
+}
+
+<ReportModal @ref="_report" Flow="Flow" />
+
+@code {
+    [Parameter] public SqlFlowKind Flow { get; set; }
+
+    private FlowState State => Flows.State.For(Flow);
+    private SqlScanResult? Scan => State.Scan;
+    private ReportModal _report = default!;
+    private BackupOptionsResearchResult? Research => State.BackupResearch;
+    private bool _researchLoading;
+    private string? _researchError;
+
+    private BackupCostRange? CurrentTotal => Research is { } research
+        ? BackupOptionsResearchService.SumRanges(research.EnvironmentTotals.Select(environment => environment.CurrentLtrMonthlyUsd))
+        : null;
+
+    private BackupCostRange? RecommendedTotal => Research is { } research
+        ? BackupOptionsResearchService.SumRanges(research.EnvironmentTotals.Select(environment => environment.PlannedLtrMonthlyUsd))
+        : null;
+
+    private BackupCostRange? TotalDelta => BackupOptionsResearchService.Difference(CurrentTotal, RecommendedTotal);
+
+    private void OpenCostReport() => _report.OpenCosts();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Scan is not null && Research is null)
+            await ResearchOptionsAsync();
+    }
+
+    private async Task ResearchOptionsAsync()
+    {
+        if (Scan is not { } scan) return;
+        _researchLoading = true;
+        _researchError = null;
+        try
+        {
+            var subscriptionNames = scan.SubscriptionIds.ToDictionary(id => id, Flows.SubscriptionName, StringComparer.OrdinalIgnoreCase);
+            State.BackupResearch = await BackupResearch.ResearchAsync(
+                scan, State.BackupPlan, State.ArchiveCopies, State.BlobRedundancy, subscriptionNames, State.EnvironmentSizeEstimatesGb);
+        }
+        catch (Exception ex)
+        {
+            _researchError = "Could not retrieve current retail prices: " + ex.Message;
+        }
+        finally
+        {
+            _researchLoading = false;
+        }
+    }
+
+    private async Task SetEnvironmentSizeAsync(string environment, ChangeEventArgs e)
+    {
+        if (decimal.TryParse(e.Value?.ToString(), System.Globalization.NumberStyles.Number,
+            System.Globalization.CultureInfo.InvariantCulture, out var sizeGb)
+            && decimal.Compare(sizeGb, 0m) > 0 && decimal.Compare(sizeGb, 1_000_000m) <= 0)
+            State.EnvironmentSizeEstimatesGb[environment] = sizeGb;
+        else
+            State.EnvironmentSizeEstimatesGb.Remove(environment);
+
+        await ResearchOptionsAsync();
+    }
+
+    private static string FormatCost(BackupCostRange? estimate) => estimate is null
+        ? "unavailable"
+        : estimate.MinMonthlyUsd == estimate.MaxMonthlyUsd
+            ? $"${estimate.MinMonthlyUsd:N2}"
+            : $"${estimate.MinMonthlyUsd:N2}–${estimate.MaxMonthlyUsd:N2}";
+
+    private static string FormatDelta(BackupCostRange? delta) => delta is null
+        ? "unavailable"
+        : delta.MinMonthlyUsd == delta.MaxMonthlyUsd
+            ? SignedCost(delta.MinMonthlyUsd)
+            : $"{SignedCost(delta.MinMonthlyUsd)} to {SignedCost(delta.MaxMonthlyUsd)}";
+
+    private static string SignedCost(decimal amount) => decimal.Sign(amount) switch
+    {
+        -1 => $"-${Math.Abs(amount):N2}",
+        1 => $"+${amount:N2}",
+        _ => "$0.00"
+    };
+
+    private static bool IsSavings(BackupCostRange? delta) => delta is { } range && decimal.Sign(range.MaxMonthlyUsd) == -1;
+}

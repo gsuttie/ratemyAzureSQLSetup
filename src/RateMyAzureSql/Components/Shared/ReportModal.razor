@@ -1,45 +1,73 @@
 @inject SqlFlowService Flows
 @inject IJSRuntime JS
 
-<Modal Visible="_visible" Title="@(_findings ? "Detailed findings report" : "Summary report")" Wide="true" OnClose="Close">
+<Modal Visible="_visible" Title="@ReportTitle" Wide="true" OnClose="Close">
     <ChildContent>
         <div class="report-tabs">
-            <button class="tab @(_findings ? "" : "active")" @onclick="() => Switch(false)">Summary</button>
-            <button class="tab @(_findings ? "active" : "")" @onclick="() => Switch(true)">Detailed findings</button>
+            <button class="tab @(_view == ReportView.Summary ? "active" : "")" @onclick="() => Switch(ReportView.Summary)">Summary</button>
+            <button class="tab @(_view == ReportView.Findings ? "active" : "")" @onclick="() => Switch(ReportView.Findings)">Detailed findings</button>
+            <button class="tab @(_view == ReportView.Costs ? "active" : "")" @onclick="() => Switch(ReportView.Costs)">Cost comparison</button>
         </div>
         <div class="report-preview">@((MarkupString)_html)</div>
     </ChildContent>
     <Footer>
-        <span class="muted small">Word document, generated from the same content as this preview.</span>
-        <button class="btn btn-primary" @onclick="DownloadAsync" disabled="@_downloading">
-            @if (_downloading) { <span class="spinner sm light"></span> } else { <Icon Name="doc" Size="16" /> }
-            Download .docx
-        </button>
+        <span class="muted small">Downloads are generated from the same content as this preview.</span>
+        <div class="report-downloads">
+            <button class="btn" @onclick="DownloadMarkdownAsync" disabled="@_downloading">
+                <Icon Name="download" Size="16" />
+                Download .md
+            </button>
+            <button class="btn btn-primary" @onclick="DownloadAsync" disabled="@_downloading">
+                @if (_downloading) { <span class="spinner sm light"></span> } else { <Icon Name="doc" Size="16" /> }
+                Download .docx
+            </button>
+        </div>
     </Footer>
 </Modal>
 
 @code {
+    private enum ReportView { Summary, Findings, Costs }
+
     [Parameter] public SqlFlowKind Flow { get; set; }
 
     private bool _visible;
-    private bool _findings;
+    private ReportView _view;
     private bool _downloading;
     private string _html = "";
+    private string ReportTitle => _view switch
+    {
+        ReportView.Findings => "Detailed findings report",
+        ReportView.Costs => "Backup cost comparison",
+        _ => "Summary report"
+    };
 
     public void Open(bool findings)
     {
-        _findings = findings;
+        _view = findings ? ReportView.Findings : ReportView.Summary;
         Render();
         _visible = true;
         StateHasChanged();
     }
 
-    private void Switch(bool findings) { _findings = findings; Render(); }
+    public void OpenCosts()
+    {
+        _view = ReportView.Costs;
+        Render();
+        _visible = true;
+        StateHasChanged();
+    }
+
+    private void Switch(ReportView view) { _view = view; Render(); }
 
     private void Render()
     {
         var ctx = Flows.ReportContext(Flow);
-        _html = _findings ? SqlReportService.FindingsHtml(ctx) : SqlReportService.SummaryHtml(ctx);
+        _html = _view switch
+        {
+            ReportView.Findings => SqlReportService.FindingsHtml(ctx),
+            ReportView.Costs => SqlReportService.CostComparisonHtml(ctx),
+            _ => SqlReportService.SummaryHtml(ctx)
+        };
     }
 
     private void Close() => _visible = false;
@@ -50,9 +78,35 @@
         try
         {
             var ctx = Flows.ReportContext(Flow);
-            var bytes = _findings ? SqlReportService.FindingsDocx(ctx) : SqlReportService.SummaryDocx(ctx);
-            await JS.InvokeVoidAsync("rms.download", SqlReportService.FileName(ctx, _findings), Convert.ToBase64String(bytes),
+            var (bytes, fileName) = _view switch
+            {
+                ReportView.Findings => (SqlReportService.FindingsDocx(ctx), SqlReportService.FileName(ctx, true)),
+                ReportView.Costs => (SqlReportService.CostComparisonDocx(ctx), SqlReportService.CostComparisonFileName(ctx)),
+                _ => (SqlReportService.SummaryDocx(ctx), SqlReportService.FileName(ctx, false))
+            };
+            await JS.InvokeVoidAsync("rms.download", fileName, Convert.ToBase64String(bytes),
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+        }
+        finally
+        {
+            _downloading = false;
+        }
+    }
+
+    private async Task DownloadMarkdownAsync()
+    {
+        _downloading = true;
+        try
+        {
+            var ctx = Flows.ReportContext(Flow);
+            var (content, fileName) = _view switch
+            {
+                ReportView.Findings => (SqlReportService.FindingsMarkdown(ctx), SqlReportService.MarkdownFileName(ctx, true)),
+                ReportView.Costs => (SqlReportService.CostComparisonMarkdown(ctx), SqlReportService.CostComparisonMarkdownFileName(ctx)),
+                _ => (SqlReportService.SummaryMarkdown(ctx), SqlReportService.MarkdownFileName(ctx, false))
+            };
+            await JS.InvokeVoidAsync("rms.download", fileName, Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(content)),
+                "text/markdown;charset=utf-8");
         }
         finally
         {
