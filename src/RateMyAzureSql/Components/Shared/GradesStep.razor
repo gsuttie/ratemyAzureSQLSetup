@@ -1,5 +1,6 @@
 @inject SqlFlowService Flows
 @inject NavigationManager Nav
+@inject IJSRuntime JS
 
 @if (Scan is null)
 {
@@ -80,6 +81,27 @@ else
                 }
             </div>
         }
+    </section>
+
+    var summary = CustomerSummaryService.Build(Flow, Scan);
+    <section class="card customer-summary">
+        <div class="card-head">
+            <h2 class="card-title"><Icon Name="doc" Size="18" /> Summary</h2>
+            <span class="results-actions">
+                <span class="muted small">Plain-language summary you can share with the customer.</span>
+                <button class="btn btn-ghost btn-sm" @onclick="CopySummaryAsync"><Icon Name="@(_summaryCopied ? "check" : "doc")" Size="14" /> @(_summaryCopied ? "Copied" : "Copy summary")</button>
+            </span>
+        </div>
+        <p class="summary-headline" style="color:@SqlRatingService.ColorForGrade(worst.Grade);">@summary.Headline</p>
+        <p class="small">@summary.Overview</p>
+        @if (summary.Priorities.Count > 0)
+        {
+            <h4 class="summary-sub">What needs improving, in priority order</h4>
+            <ol class="summary-list">
+                @foreach (var line in summary.Priorities) { <li>@line</li> }
+            </ol>
+        }
+        <p class="small">@summary.NextSteps</p>
     </section>
 
     <section class="rating-list">
@@ -296,6 +318,7 @@ else
 
     private ReportModal _report = default!;
     private bool _showLegend;
+    private bool _summaryCopied;
     private readonly HashSet<string> _expanded = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _expandedServers = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _openFixes = new(StringComparer.OrdinalIgnoreCase);
@@ -312,6 +335,13 @@ else
     }
 
     private void Toggle(string id) { if (!_expanded.Remove(id)) _expanded.Add(id); }
+
+    private async Task CopySummaryAsync()
+    {
+        if (Scan is null || Scan.Ratings.Count == 0) return;
+        try { _summaryCopied = await JS.InvokeAsync<bool>("rms.copy", CustomerSummaryService.Build(Flow, Scan).ToText()); }
+        catch { _summaryCopied = false; }
+    }
     private void ToggleServer(string id) { if (!_expandedServers.Remove(id)) _expandedServers.Add(id); }
     private void ToggleFix(string key) { if (!_openFixes.Remove(key)) _openFixes.Add(key); }
 

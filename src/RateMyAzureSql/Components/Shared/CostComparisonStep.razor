@@ -2,15 +2,18 @@
 @inject BackupOptionsResearchService BackupResearch
 
 <div class="cost-report-actions">
-    <div>
-        <h2>Cost comparison</h2>
-        <p class="muted small">Current backup setup versus the selected plan, summarized by environment.</p>
+    <div class="research-banner cost-banner">
+        <span class="research-banner-icon"><Icon Name="search" Size="16" /></span>
+        <div>
+            <h2 class="research-banner-title">Cost comparison</h2>
+            <span class="research-banner-sub">Current backup setup versus the selected plan, summarized by environment. Nothing is changed by this app.</span>
+        </div>
     </div>
     <div class="cost-page-actions">
         <a class="btn btn-ghost" href="/@Flow.Route()/backups"><Icon Name="backup" Size="15" /> Backup settings</a>
         <button class="btn btn-ghost" @onclick="OpenCostReport"><Icon Name="doc" Size="15" /> Cost report</button>
-        <button class="btn btn-primary" @onclick="ResearchOptionsAsync" disabled="@_researchLoading">
-            <Icon Name="@( _researchLoading ? "clock" : "search")" Size="15" />
+        <button class="btn btn-primary research-btn" @onclick="ResearchOptionsAsync" disabled="@_researchLoading">
+            <Icon Name="@( _researchLoading ? "clock" : "search")" Size="16" />
             @(_researchLoading ? "Calculating…" : Research is null ? "Calculate comparison" : "Refresh comparison")
         </button>
     </div>
