@@ -109,3 +109,12 @@ cd tests/e2e; npm install; npx playwright install chromium; npm test
 ```
 
 Set `PW_EXE` to a Chromium executable to use an existing browser instead of the one Playwright downloads.
+
+## 🎥 Watch on YouTube
+
+[![Azure SQL Database: monitor geo-replication lag](https://img.youtube.com/vi/xJhfzLCzu5Q/hqdefault.jpg)](https://www.youtube.com/watch?v=xJhfzLCzu5Q)
+
+This video is related Azure SQL content on monitoring geo-replication lag, which sits alongside the geo-replication and failover checks in RateMyAzureSQL.
+
+[![Subscribe on YouTube](https://img.shields.io/badge/YouTube-Subscribe-red?logo=youtube)](https://www.youtube.com/@GregorSuttie?sub_confirmation=1) New Azure and GitHub videos every week.
+
